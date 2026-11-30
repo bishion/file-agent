@@ -1,0 +1,21 @@
+{
+  "change": "file-batch-agent-core",
+  "phase": "design",
+  "mode": "compact",
+  "canonical_spec": "openspec",
+  "generated_by": "comet-handoff.sh",
+  "context_hash": "6eb766f73808f73049559b6ad4f6dc02649165855892e153455c52427e6c6fa6",
+  "files": [
+    { "path": "openspec/changes/file-batch-agent-core/proposal.md", "sha256": "6eff2ada66c195d0d05f40e9841b89f275d0859934acaa231ddb481e42be4785" },
+    { "path": "openspec/changes/file-batch-agent-core/design.md", "sha256": "d9fc8166824f3e572048e2408fe7d3f68f5ae054e411c4b8e90df7b20fc4dcea" },
+    { "path": "openspec/changes/file-batch-agent-core/tasks.md", "sha256": "75bfc777e321e5c260073e9bdb96015370068f34756aec681d01d301dc07a5e1" },
+    { "path": "openspec/changes/file-batch-agent-core/specs/artifact-verification/spec.md", "sha256": "28b4befc5757cbc403cda05c1fb5e91383bab06c6fb03e4c5ed5008c9d20faf9" },
+    { "path": "openspec/changes/file-batch-agent-core/specs/batch-execution/spec.md", "sha256": "1755ab811c7194b31b2984471713d4759cd1a8da9f24b82a3ca1b604ab7c5088" },
+    { "path": "openspec/changes/file-batch-agent-core/specs/batch-planning/spec.md", "sha256": "a29cfb5d9f8359f9ce231569a5db0459081eaf35c2bb583db7bd53e98fc4c396" },
+    { "path": "openspec/changes/file-batch-agent-core/specs/file-sandbox/spec.md", "sha256": "135be722bbaf0226c906bd8bbc8cb0a9ff9c9b78bbf089470fbd3c1e08fe0dfc" },
+    { "path": "openspec/changes/file-batch-agent-core/specs/file-tools/spec.md", "sha256": "3ae084e3c7d49cb5217f596c9424c27535c9c0cb65c76030768152472fc5d7e8" },
+    { "path": "openspec/changes/file-batch-agent-core/specs/intent-clarification/spec.md", "sha256": "f772e1172aa4c1d516c1458a683d60831a1296df6cf4b1d5872ebe382c584802" },
+    { "path": "openspec/changes/file-batch-agent-core/specs/skill-runtime/spec.md", "sha256": "2c5724368e5299aafeb223f429530766d5e971e70462d4f1bdc1f392cbe701b3" },
+    { "path": "openspec/changes/file-batch-agent-core/specs/web-console/spec.md", "sha256": "6ef2a24165ed48990105b2347aba5e21540445aa789f63f2da9f23bd3215db1d" }
+  ]
+}
