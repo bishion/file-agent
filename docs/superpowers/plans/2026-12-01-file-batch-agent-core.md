@@ -10,11 +10,11 @@ base-ref: d5e7013a66817e24ea6b95b611ebe8695a8d6294
 
 **Goal:** 在空 Java 17/Maven 工程中交付一个基于 AgentScope Java 2.0 的本地 Web 文件批处理服务，跑通「意图澄清 → 计划 → 执行 → 校验」并满足安全沙箱、分层确认、内容隔离与会话恢复要求。
 
-**Architecture:** 服务端 `CLARIFY → PLAN → EXECUTE_VERIFY` 显式状态机切换三个各自独立 system prompt / 工具集 / 结构化输出类型的 agent 实例；意图与计划确认用 REST + H2 阶段闸门，危险写用框架 Permission System 的 ASK 机制；需要读文件正文的任务通过 `agent_spawn` 同步派发 `workspace/subagents/` 中的 extractor 子 agent，结果结构化回流。所有文件访问统一经过 `DataRootPolicy` + `ToolCallInterceptor`，校验由独立于工具的复核器完成。
+**Architecture:** 服务端 `CLARIFY → PLAN → EXECUTE_VERIFY` 显式状态机切换同一 agent 的三套 system prompt 与结构化输出类型，阶段边界靠产物与闸门保证；意图与计划确认用 REST + H2 阶段闸门，危险写用框架 Permission System 的 ASK 机制；需要读文件正文的任务通过 `agent_spawn` 同步派发 `workspace/subagents/` 中的 extractor 子 agent，结果结构化回流。所有文件访问统一经过 `DataRootPolicy` + `ToolCallInterceptor`，校验由独立于工具的复核器完成。
 
 **Tech Stack:** Java 17 / Maven 单工程 / Spring Boot 3.x（REST + SSE + 静态页）/ AgentScope Java 2.0 core + `agentscope-extensions-model-openai` / H2 / Apache POI / PDFBox / JUnit 5 + MockMvc。
 
-**Spec:** `docs/superpowers/specs/2026-12-01-file-batch-agent-core-design.md`；行为契约见 `openspec/changes/file-batch-agent-core/specs/*/spec.md`；任务来源 `openspec/changes/file-batch-agent-core/tasks.md`；需求 `docs/requirements.md`。
+**Spec:** `docs/superpowers/specs/2026-12-01-file-batch-agent-core-design.md`；行为契约见 `openspec/changes/file-batch-agent-core/specs/*/spec.md`；任务来源 `openspec/changes/file-batch-agent-core/tasks.md`；需求 `docs/PRD.md`。
 
 ## 全局约束（Global Constraints）
 
@@ -40,7 +40,7 @@ base-ref: d5e7013a66817e24ea6b95b611ebe8695a8d6294
 
 | 路径 | 决策 | 落地任务 |
 |---|---|---|
-| A 阶段隔离 | 三个独立 agent 实例（ClarifyAgent / PlanAgent / ExecuteAgent），各自 prompt、工具集、结构化输出类型，服务端状态机切换 | Task 4 Step 3 建立三个 bean 与三套 prompt；Task 4 Step 5 状态机；Task 5 Step 1 PlanAgent；Task 6 Step 2 ExecuteAgent |
+| A 阶段隔离 | 单 agent 按阶段切换 prompt 与结构化输出类型，阶段边界靠产物与闸门保证，服务端状态机切换 | Task 4 Step 3 建立单 agent bean 与三套 prompt；Task 4 Step 5 状态机；Task 5 Step 1 计划阶段产物；Task 6 Step 2 执行阶段产物 |
 | B 分层确认 | 意图/计划 = REST + H2 阶段闸门；危险写 = 框架 ASK（`RequireUserConfirmEvent` → `ConfirmResult` + replyId 落库） | Task 4 Step 6、Task 5 Step 2（闸门）；Task 2 Step 4（ASK 策略与 confirm_request 表）；Task 9 Step 3（事件回传与恢复） |
 | C 内容隔离 | `workspace/subagents/` 声明 extractor，`agent_spawn` 同步（`timeout_seconds > 0`）调用提取工具，结构化结果回流 | Task 3 Step 6（专用提取工具 + token 上限）；Task 6 Step 2（SubagentDispatcher 与上下文隔离断言） |
 
@@ -60,7 +60,7 @@ src/main/java/cn/bishion/fileagent/persistence/SessionRepository.java
 src/main/java/cn/bishion/fileagent/sandbox/{DataRootPolicy,PathDeniedException,SandboxToolCallInterceptor,DangerousWritePolicy,ConfirmRequestStore}.java
 src/main/java/cn/bishion/fileagent/tools/{DirectoryTools,FileTools,ExcelTools,PdfTools,ExtractTools,Checksums}.java
 src/main/java/cn/bishion/fileagent/state/SessionStateMachine.java
-src/main/java/cn/bishion/fileagent/agents/{ClarifyAgent,PlanAgent,ExecuteAgent}.java
+src/main/java/cn/bishion/fileagent/agents/BatchAgent.java
 src/main/java/cn/bishion/fileagent/execution/{EventPublisher,TaskExecutor,SubagentDispatcher,FailureCollector,ArtifactVerifier,ResultReportBuilder}.java
 src/main/java/cn/bishion/fileagent/skill/{SkillRegistry,SkillMeta,SkillLoader,ScriptExecutor}.java
 src/main/java/cn/bishion/fileagent/web/{SessionController,EventStreamController,AgentEventPublisher,ConfirmController}.java
@@ -236,12 +236,12 @@ git commit -m "feat: add sandboxed file tools with summary-only contract and con
 ### Task 4: 三阶段状态机与意图澄清（tasks 4.1–4.3；路径 A 落地）
 
 **Files:**
-- Create: `src/main/java/cn/bishion/fileagent/domain/{Phase,SessionState,Intent,OperationType,ClarifyResult}.java`, `src/main/java/cn/bishion/fileagent/config/AgentFactory.java`, `src/main/java/cn/bishion/fileagent/agents/ClarifyAgent.java`, `src/main/java/cn/bishion/fileagent/state/SessionStateMachine.java`, `src/main/resources/schemas/intent.schema.json`, `src/main/resources/prompts/{clarify,plan,execute}.md`
-- Test: `src/test/java/cn/bishion/fileagent/agents/ClarifyAgentTest.java`, `src/test/java/cn/bishion/fileagent/state/{IntentSchemaTest,IntentGateTest}.java`
+- Create: `src/main/java/cn/bishion/fileagent/domain/{Phase,SessionState,Intent,OperationType,ClarifyResult}.java`, `src/main/java/cn/bishion/fileagent/config/AgentFactory.java`, `src/main/java/cn/bishion/fileagent/agents/BatchAgent.java`, `src/main/java/cn/bishion/fileagent/state/SessionStateMachine.java`, `src/main/resources/schemas/intent.schema.json`, `src/main/resources/prompts/{clarify,plan,execute}.md`
+- Test: `src/test/java/cn/bishion/fileagent/agents/BatchAgentTest.java`, `src/test/java/cn/bishion/fileagent/state/{IntentSchemaTest,IntentGateTest}.java`
 
 **Interfaces:**
 - Consumes: `SessionRepository`（Task 1）
-- Produces: `Phase` 枚举 `CLARIFY, PLAN, EXECUTE_VERIFY, COMPLETED, CANCELLED`；`Intent(OperationType operation, String inputScope, String outputLocation, String filter, Map<String,Object> parameters, List<String> pendingFields)`，`OperationType` 含 `SUMMARIZE, EXTRACT, CONVERT, UNKNOWN`；`ClarifyResult(Intent intent, List<String> questions, boolean cancelled)`；`ClarifyAgent.clarify(String sessionId, String userText): ClarifyResult`；`SessionStateMachine.requirePhase(String,Phase)` / `transition(String,Phase)`；三个 agent bean：`clarifyAgent` / `planAgent` / `executeAgent`。
+- Produces: `Phase` 枚举 `CLARIFY, PLAN, EXECUTE_VERIFY, COMPLETED, CANCELLED`；`Intent(OperationType operation, String inputScope, String outputLocation, String filter, Map<String,Object> parameters, List<String> pendingFields)`，`OperationType` 含 `SUMMARIZE, EXTRACT, CONVERT, UNKNOWN`；`ClarifyResult(Intent intent, List<String> questions, boolean cancelled)`；`BatchAgent.clarify(String sessionId, String userText): ClarifyResult`；`SessionStateMachine.requirePhase(String,Phase)` / `transition(String,Phase)`；单 agent bean `batchAgent`，按阶段切换 prompt 与结构化输出类型。
 
 - [ ] **Step 1: 定义领域类型与状态机骨架**
 
@@ -253,15 +253,15 @@ git commit -m "feat: add sandboxed file tools with summary-only contract and con
 
 Run: `mvn -q -Dtest=IntentSchemaTest test` → FAIL → 实现 → PASS。
 
-- [ ] **Step 3: 建立三个独立 agent 实例（路径 A）**
+- [ ] **Step 3: 建立单 agent 与三套阶段 prompt（路径 A）**
 
-`AgentFactory` 从 `prompts/clarify.md`、`plan.md`、`execute.md` 分别构造 `clarifyAgent`、`planAgent`、`executeAgent` bean，各自绑定不同结构化输出类型与工具集（clarify/plan 无文件工具，execute 才有）。`AgentWiringTest`（放入本任务）断言三个 bean 存在、prompt 文本互不相同、工具集大小分别为 0/0/>0。
+`AgentFactory` 构造单个 `batchAgent` bean，从 `prompts/clarify.md`、`plan.md`、`execute.md` 加载三套 prompt，按当前阶段切换 prompt 与结构化输出类型；澄清/计划阶段不绑定文件工具，执行阶段才绑定。`AgentWiringTest`（放入本任务）断言单 bean 存在、三套 prompt 文本互不相同、按阶段切换后结构化输出类型与工具集正确。
 
-- [ ] **Step 4: ClarifyAgent 多轮澄清**
+- [ ] **Step 4: 澄清阶段多轮澄清**
 
-`ClarifyAgentTest`：`"处理一下这些文件"` → `pendingFields=[operation,inputScope,outputLocation]` 且 questions 非空；`"...A 列到 /data/out/summary.xlsx"` → pendingFields 为空；`"取消"` → `cancelled=true`。实现 `ClarifyAgent.clarify`。
+`BatchAgentTest`：`"处理一下这些文件"` → `pendingFields=[operation,inputScope,outputLocation]` 且 questions 非空；`"...A 列到 /data/out/summary.xlsx"` → pendingFields 为空；`"取消"` → `cancelled=true`。实现 `BatchAgent.clarify`。
 
-Run: `mvn -q -Dtest=ClarifyAgentTest test` → FAIL → 实现 → PASS。
+Run: `mvn -q -Dtest=BatchAgentTest test` → FAIL → 实现 → PASS。
 
 - [ ] **Step 5: 意图闸门（含 Review Focus 4）**
 
@@ -279,18 +279,18 @@ git commit -m "feat: add three isolated agents, state machine and intent clarifi
 ### Task 5: 计划生成与确认（tasks 5.1–5.3）
 
 **Files:**
-- Create: `src/main/java/cn/bishion/fileagent/domain/{TaskItem,Plan,PlanResult}.java`, `src/main/java/cn/bishion/fileagent/agents/PlanAgent.java`, `src/main/java/cn/bishion/fileagent/state/PlanService.java`
-- Test: `src/test/java/cn/bishion/fileagent/agents/PlanAgentTest.java`, `src/test/java/cn/bishion/fileagent/state/{PlanGateTest,PlanPersistenceTest}.java`
+- Create: `src/main/java/cn/bishion/fileagent/domain/{TaskItem,Plan,PlanResult}.java`, `src/main/java/cn/bishion/fileagent/state/PlanService.java`
+- Test: `src/test/java/cn/bishion/fileagent/agents/BatchAgentTest.java`（计划阶段用例），`src/test/java/cn/bishion/fileagent/state/{PlanGateTest,PlanPersistenceTest}.java`
 
 **Interfaces:**
-- Consumes: `Intent`（Task 4）、`planAgent` bean（Task 4）、`SessionRepository`（Task 1）
-- Produces: `TaskItem(int seq, String operation, String targetScope, String tool, String expectedArtifact, List<Integer> dependsOn)`；`Plan(List<TaskItem> tasks)`；`PlanResult(Plan plan, List<String> questions)`；`PlanAgent.plan(Intent): PlanResult`；`PlanService.confirmPlan(String sessionId, boolean approve, Plan modified)`。
+- Consumes: `Intent`（Task 4）、`batchAgent` bean（Task 4）、`SessionRepository`（Task 1）
+- Produces: `TaskItem(int seq, String operation, String targetScope, String tool, String expectedArtifact, List<Integer> dependsOn)`；`Plan(List<TaskItem> tasks)`；`PlanResult(Plan plan, List<String> questions)`；`BatchAgent.plan(Intent): PlanResult`；`PlanService.confirmPlan(String sessionId, boolean approve, Plan modified)`。
 
 - [ ] **Step 1: 任务 Schema 与生成逻辑**
 
-`src/main/resources/schemas/plan.schema.json`；`PlanAgentTest` 断言汇总意图生成 4 个任务且顺序为「遍历目录发现文件 → 逐文件提取 A 列 → 写入汇总文件 → 复核产物」，第 4 个任务 `dependsOn=[1,2,3]`。实现 `PlanAgent.plan`。
+`src/main/resources/schemas/plan.schema.json`；`BatchAgentTest` 计划阶段用例断言汇总意图生成 4 个任务且顺序为「遍历目录发现文件 → 逐文件提取 A 列 → 写入汇总文件 → 复核产物」，第 4 个任务 `dependsOn=[1,2,3]`。实现 `BatchAgent.plan`。
 
-Run: `mvn -q -Dtest=PlanAgentTest test` → FAIL → 实现 → PASS。
+Run: `mvn -q -Dtest=BatchAgentTest test` → FAIL → 实现 → PASS。
 
 - [ ] **Step 2: 计划闸门与修改**
 
@@ -300,7 +300,7 @@ Run: `mvn -q -Dtest=PlanAgentTest test` → FAIL → 实现 → PASS。
 
 `PlanPersistenceTest`：以同一 sessionId 新建 repository 实例，断言恢复出 plan_json 与 phase=EXECUTE_VERIFY，无需重新描述。
 
-Run: `mvn -q -Dtest=PlanAgentTest,PlanGateTest,PlanPersistenceTest test`
+Run: `mvn -q -Dtest=BatchAgentTest,PlanGateTest,PlanPersistenceTest test`
 Expected: PASS。
 
 - [ ] **Step 4: Commit**
@@ -315,12 +315,12 @@ git commit -m "feat: add plan generation, plan confirmation gate and H2 recovery
 ### Task 6: 执行、隔离与失败处理（tasks 6.1–6.3；路径 C 落地）
 
 **Files:**
-- Create: `src/main/java/cn/bishion/fileagent/domain/{TaskOutcome,BatchResult,BatchStatus,TaskStatus,AgentEvent}.java`, `src/main/java/cn/bishion/fileagent/execution/{EventPublisher,TaskExecutor,SubagentDispatcher,FailureCollector}.java`, `src/main/java/cn/bishion/fileagent/agents/ExecuteAgent.java`, `workspace/subagents/extractor/agent.yaml`
+- Create: `src/main/java/cn/bishion/fileagent/domain/{TaskOutcome,BatchResult,BatchStatus,TaskStatus,AgentEvent}.java`, `src/main/java/cn/bishion/fileagent/execution/{EventPublisher,TaskExecutor,SubagentDispatcher,FailureCollector}.java`, `workspace/subagents/extractor/agent.yaml`
 - Test: `src/test/java/cn/bishion/fileagent/execution/{TaskExecutorTest,SubagentDispatcherTest,FailureCollectorTest}.java`
 
 **Interfaces:**
-- Consumes: `Plan`（Task 5）、`ExtractTools`（Task 3）、`DangerousWritePolicy`（Task 2）、`executeAgent` bean（Task 4）
-- Produces: `EventPublisher.publish(AgentEvent)`（Task 9 用 SSE 实现）；`TaskExecutor.execute(String sessionId, Plan): List<TaskOutcome>`；`SubagentDispatcher.dispatch(String sessionId, String tool, Map<String,Object> args): ExtractionResult`（内部 `agent_spawn` 同步，`timeout_seconds>0`，子 agent 定义位于 `workspace/subagents/extractor/agent.yaml`）；`ExecuteAgent.execute(sessionId, plan): BatchResult`；`TaskStatus` 含 `SUCCESS, FAILED, SKIPPED, USER_DENIED`。
+- Consumes: `Plan`（Task 5）、`ExtractTools`（Task 3）、`DangerousWritePolicy`（Task 2）、`batchAgent` bean（Task 4）
+- Produces: `EventPublisher.publish(AgentEvent)`（Task 9 用 SSE 实现）；`TaskExecutor.execute(String sessionId, Plan): List<TaskOutcome>`；`SubagentDispatcher.dispatch(String sessionId, String tool, Map<String,Object> args): ExtractionResult`（内部 `agent_spawn` 同步，`timeout_seconds>0`，子 agent 定义位于 `workspace/subagents/extractor/agent.yaml`）；`BatchAgent.execute(sessionId, plan): BatchResult`；`TaskStatus` 含 `SUCCESS, FAILED, SKIPPED, USER_DENIED`。
 
 - [ ] **Step 1: 串行执行与失败跳过**
 
@@ -330,14 +330,14 @@ Run: `mvn -q -Dtest=TaskExecutorTest test` → FAIL → 实现 → PASS。
 
 - [ ] **Step 2: `agent_spawn` 子 agent 内容隔离（路径 C）**
 
-`SubagentDispatcherTest` 捕获主 agent 发出的模型消息，断言其中只出现 `ExtractionResult` 结构化摘要、不含源文件正文；子 agent 抛错时该任务记为 FAILED 且主上下文不含异常堆栈/原始正文。实现 `SubagentDispatcher`：读取 `workspace/subagents/extractor/agent.yaml`，同步 spawn、超时大于 0，工具限定 `extract_excel_range` / `extract_pdf_text`。`AgentFactory` 中 `executeAgent` 装配该 dispatcher。
+`SubagentDispatcherTest` 捕获主 agent 发出的模型消息，断言其中只出现 `ExtractionResult` 结构化摘要、不含源文件正文；子 agent 抛错时该任务记为 FAILED 且主上下文不含异常堆栈/原始正文。实现 `SubagentDispatcher`：读取 `workspace/subagents/extractor/agent.yaml`，同步 spawn、超时大于 0，工具限定 `extract_excel_range` / `extract_pdf_text`。`AgentFactory` 中 `batchAgent` 在执行阶段装配该 dispatcher。
 
 Run: `mvn -q -Dtest=SubagentDispatcherTest test`
 Expected: PASS。
 
 - [ ] **Step 3: 失败汇总**
 
-`FailureCollectorTest`：2 失败 1 成功 → 报告列出两个失败项（任务标识、目标文件、原因、跳过状态），批次状态 `PARTIAL_SUCCESS`。实现 `FailureCollector` 与 `ExecuteAgent.execute` 汇总。
+`FailureCollectorTest`：2 失败 1 成功 → 报告列出两个失败项（任务标识、目标文件、原因、跳过状态），批次状态 `PARTIAL_SUCCESS`。实现 `FailureCollector` 与 `BatchAgent.execute` 汇总。
 
 - [ ] **Step 4: Commit**
 
@@ -422,7 +422,7 @@ git commit -m "feat: add skill discovery, progressive loading, ToolGroup and san
 - Test: `src/test/java/cn/bishion/fileagent/web/{SessionControllerTest,EventStreamControllerTest,ConfirmControllerTest}.java`
 
 **Interfaces:**
-- Consumes: `SessionStateMachine`（Task 4）、`PlanService`（Task 5）、`ExecuteAgent`（Task 6）、`AgentEvent`/`EventPublisher`（Task 6）、`ConfirmRequestStore`（Task 2）
+- Consumes: `SessionStateMachine`（Task 4）、`PlanService`（Task 5）、`BatchAgent.execute`（Task 6）、`AgentEvent`/`EventPublisher`（Task 6）、`ConfirmRequestStore`（Task 2）
 - Produces: REST `POST /api/sessions {text}`、`POST /api/sessions/{id}/answer {text}`、`POST /api/sessions/{id}/confirm {stage,approve,replyId?,plan?}`、`GET /api/sessions/{id}`、`GET /api/sessions/{id}/result`、`GET /api/sessions/{id}/events`（SSE）；`AgentEventPublisher implements EventPublisher`。
 
 - [ ] **Step 1: REST 接口**

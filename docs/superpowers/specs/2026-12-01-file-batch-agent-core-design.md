@@ -8,7 +8,7 @@ canonical_spec: openspec
 
 ## Intent / Why
 
-人工逐个处理大量本地文件耗时易错。现有方案要么把文件内容常驻 LLM 上下文导致成本失控，要么缺少安全边界与可校验的执行过程。本变更基于 AgentScope Java 2.0 交付一个本地 Web 服务形态的文件批处理 agent，跑通「意图澄清 → 计划 → 执行 → 校验」主线。动机与范围见 `openspec/changes/file-batch-agent-core/proposal.md`，行为契约见该 change 的 `specs/`，完整需求文档见 `docs/requirements.md`。
+人工逐个处理大量本地文件耗时易错。现有方案要么把文件内容常驻 LLM 上下文导致成本失控，要么缺少安全边界与可校验的执行过程。本变更基于 AgentScope Java 2.0 交付一个本地 Web 服务形态的文件批处理 agent，跑通「意图澄清 → 计划 → 执行 → 校验」主线。动机与范围见 `openspec/changes/file-batch-agent-core/proposal.md`，行为契约见该 change 的 `specs/`，完整需求文档见 `docs/PRD.md`。
 
 ## Goals / Non-Goals / Anti-Goals
 
@@ -40,8 +40,9 @@ canonical_spec: openspec
 在深度设计阶段摆出并确认了三项实现路径：
 
 **A 阶段隔离**
-- 方案一（采用）：三个独立 agent 实例（ClarifyAgent / PlanAgent / ExecuteAgent），各有独立 system prompt、工具集与结构化输出类型，服务端状态机切换。取舍：配置量增加，换取阶段边界彻底隔离，契合显式状态机。
-- 方案二（放弃）：单 ReActAgent + middleware 动态切 prompt。取舍：实例少，但阶段可能混淆，结构化输出类型切换复杂。
+- 方案一（采用）：单 agent + 三套阶段 prompt 与结构化输出类型，由服务端状态机切换。各阶段的输入输出以结构化产物冻结，阶段边界靠产物与闸门保证，不靠 agent 实例隔离。取舍：配置量小，阶段边界由产物契约与确认闸门清晰界定。
+- 方案二（放弃）：三个独立 agent 实例，各有独立 prompt、工具集与输出类型。取舍：实例隔离最彻底，但配置量增加，且与单 agent 分阶段产物在行为上等价，收益有限。
+- 方案三（放弃）：单一 ReActAgent 靠 prompt 自行判断阶段。取舍：阶段可能混淆，产物无法可靠冻结。
 
 **B 确认机制**
 - 方案一（采用）：分层实现。意图/计划确认是阶段闸门（流程控制），用 REST 端点 + H2 会话状态自定义阻塞/放行；危险写审批是工具级确认（权限判断），用框架 ASK 机制。取舍：两套机制增加前端处理，但语义正确，且复用框架 HITL。
@@ -56,13 +57,13 @@ canonical_spec: openspec
 
 ### 状态机与会话
 
-`Session` 按 `sessionId`  persisted 到 H2，字段含当前 phase、intent_json、plan_json、result_json。服务端状态机 `CLARIFY → PLAN → EXECUTE_VERIFY` 控制阶段切换；阶段产物只在对应 agent 确认后写入。前端通过 REST 提交输入/确认，通过 SSE 订阅阶段与工具事件。会话恢复从 H2 读取 phase 与产物重建。
+`Session` 按 `sessionId` persisted 到 H2，字段含当前 phase、intent_json、plan_json、result_json。服务端状态机 `CLARIFY → PLAN → EXECUTE_VERIFY` 控制阶段切换；同一 agent 按阶段切换 prompt 与结构化输出类型，阶段产物只在对应阶段确认后写入。前端通过 REST 提交输入/确认，通过 SSE 订阅阶段与工具事件。会话恢复从 H2 读取 phase 与产物重建。
 
-### 三阶段 Agent
+### 三阶段产物
 
-- **ClarifyAgent**：唯一职责是把自然语言解析为意图对象（操作类型、输入范围、输出位置、筛选条件、处理参数、待确认标记）。缺字段时输出待确认列表，服务端返回追问给用户；用户取消则终止。
-- **PlanAgent**：输入冻结的意图对象，输出有序任务列表（序号、操作类型、目标范围、工具、预期产物、依赖）。展示给用户确认/修改。
-- **ExecuteAgent**：按冻结计划串行执行工具；需要读取正文时 `agent_spawn` extractor 子 agent；任务完成后进入独立复核；汇总失败项。
+- **CLARIFY 阶段**：把自然语言解析为意图对象（操作类型、输入范围、输出位置、筛选条件、处理参数、待确认标记）。缺字段时输出待确认列表，服务端返回追问给用户；用户取消则终止。
+- **PLAN 阶段**：输入冻结的意图对象，输出有序任务列表（序号、操作类型、目标范围、工具、预期产物、依赖）。展示给用户确认/修改。
+- **EXECUTE_VERIFY 阶段**：按冻结计划串行执行工具；需要读取正文时 `agent_spawn` extractor 子 agent；任务完成后进入独立复核；汇总失败项。
 
 ### 上下文与工具契约
 
@@ -94,5 +95,5 @@ workspace `skills/` 目录发现 Skill；初始仅注入名称与描述；按需
 - **[风险] Skill 本地脚本可能越权** → 脚本来源限定 workspace 预置；权限来自服务端策略；危险操作触发审批。
 - **[风险] OpenAI 兼容端点对结构化输出/工具调用支持参差** → 配置化模型；结构化输出失败时降级 prompt 约束 + 重试。
 - **[风险] ASK 恢复依赖状态存储，进程重启需持久化后端** → 用 H2 状态存储；确认请求与 replyId 落库。
-- **[取舍] 三 agent 实例增加配置量** → 换取阶段边界彻底隔离。
+- **[取舍] 单 agent 分阶段产物** → 阶段边界靠结构化产物与确认闸门保证，不靠实例隔离；配置量小，切换由服务端状态机控制。
 - **[取舍] 主 agent 串行执行牺牲并行性能** → 换取确定性与简单事务边界；后续 change 可引入并行。
